@@ -1,0 +1,14 @@
+# Virtual Environment
+venv/
+__pycache__/
+*.pyc
+
+# Raw Data & Model Weights (handled by DVC instead!)
+data/raw/
+data/processed/
+models/*.pth
+models/*.pt
+
+# IDE & OS files
+.vscode/
+.DS_Store
