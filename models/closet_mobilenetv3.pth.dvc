@@ -1,0 +1,5 @@
+outs:
+- md5: 42c7749baf2c79173984a820a8cb9eef
+  size: 6248981
+  hash: md5
+  path: closet_mobilenetv3.pth
