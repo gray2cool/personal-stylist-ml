@@ -9,11 +9,11 @@ Wires together:
 Run locally with:
     uvicorn src.api.main:app --reload
 Then open interactive docs at:
-    http://127.0.0.1:8000/docs
-"""
-
+    http://127.0.0.1:8000/docs"""
+import json
 import shutil
 import sys
+from itertools import product
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -30,41 +30,89 @@ from closet.embeddings import CLIPEmbedder
 from closet.preprocess import extract_dominant_color, remove_background_and_resize
 from matcher.outfit_matcher import OutfitMatcher
 
-# Directories for local uploads
-RAW_DIR = Path("data/raw")
-PROCESSED_DIR = Path("data/processed")
-RAW_DIR.mkdir(parents=True, exist_ok=True)
-PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-
 app = FastAPI(
     title="Personal Stylist ML API",
-    description="Three-part ML pipeline: Virtual Closet, Trend Ingestion, and Outfit Matching.",
+    description="Three-part ML pipeline for virtual closet analysis, trend ingestion, and outfit matching.",
     version="1.0.0",
 )
 
-# Shared in-memory state (lazy-loaded on startup)
+# Directories for local uploads
+RAW_DIR = Path("data/raw")
+PROCESSED_DIR = Path("data/processed")
+CLOSET_DB_PATH = Path("data/closet_db.json")
+RAW_DIR.mkdir(parents=True, exist_ok=True)
+PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+
+# Global model handles initialized at startup
 embedder: Optional[CLIPEmbedder] = None
 matcher: Optional[OutfitMatcher] = None
-# In-memory closet store for quick local prototyping (migrate to SQLite/PostgreSQL later)
+
+# In-memory closet store (backed by data/closet_db.json for persistence)
 virtual_closet: List[Dict] = []
+
+
+def save_closet_db() -> None:
+    """Persists the virtual closet (including CLIP embeddings) to data/closet_db.json."""
+    CLOSET_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    serializable = [
+        {
+            "name": item["name"],
+            "category": item["category"],
+            "rgb": list(item["rgb"]),
+            "processed_path": item["processed_path"],
+            "embedding": item["embedding"].tolist(),
+        }
+        for item in virtual_closet
+    ]
+    with open(CLOSET_DB_PATH, "w", encoding="utf-8") as f:
+        json.dump(serializable, f, indent=2)
+
+
+def load_closet_db() -> List[Dict]:
+    """Loads previously uploaded closet items from data/closet_db.json if it exists."""
+    if not CLOSET_DB_PATH.exists():
+        return []
+    try:
+        with open(CLOSET_DB_PATH, "r", encoding="utf-8") as f:
+            raw_items = json.load(f)
+        return [
+            {
+                "name": item["name"],
+                "category": item["category"],
+                "rgb": tuple(item["rgb"]),
+                "processed_path": item["processed_path"],
+                "embedding": np.array(item["embedding"], dtype=np.float32),
+            }
+            for item in raw_items
+        ]
+    except Exception as e:
+        print(f"Warning: Could not load closet DB: {e}")
+        return []
 
 
 @app.on_event("startup")
 def load_models() -> None:
     """
-    Loads the CLIP model and Part 2 trend centroids once when the server starts.
+    Loads the CLIP model, Part 2 trend centroids, and persisted closet once when the server starts.
     """
-    global embedder, matcher
+    global embedder, matcher, virtual_closet
     try:
         embedder = CLIPEmbedder(device="cpu")
     except Exception as e:
         print(f"Warning: Could not load CLIPEmbedder at startup: {e}")
 
     matcher = OutfitMatcher(trends_db_path="data/trends_db.json")
+    virtual_closet = load_closet_db()
+    print(f"Loaded {len(virtual_closet)} item(s) from {CLOSET_DB_PATH}")
 
 
 class RecommendRequest(BaseModel):
     target_aesthetic: str
+    top_k: int = 3
+
+
+class PromptRecommendRequest(BaseModel):
+    prompt: str
     top_k: int = 3
 
 
@@ -125,6 +173,7 @@ async def upload_garment(
             "embedding": embedding,
         }
         virtual_closet.append(item_record)
+        save_closet_db()
 
         return {
             "message": f"Added '{name}' to your virtual closet.",
@@ -186,3 +235,39 @@ def recommend_outfits(req: RecommendRequest) -> List[Dict]:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Matching error: {e}")
+
+@app.post(
+    "/outfits/recommend-by-prompt",
+    response_model=List[OutfitRecommendation],
+    tags=["Part 3: Matching"],
+)
+def recommend_outfits_by_prompt(req: PromptRecommendRequest) -> List[Dict]:
+    """
+    Live Text-Prompt Search: Embeds ANY user-provided aesthetic description on the fly
+    (e.g., 'edgy all-black concert outfit') and ranks valid outfits from your closet.
+    """
+    if embedder is None or matcher is None:
+        raise HTTPException(status_code=503, detail="Models are not initialized.")
+
+    tops = [item for item in virtual_closet if item["category"] == "top"]
+    bottoms = [item for item in virtual_closet if item["category"] == "bottom"]
+    shoes = [item for item in virtual_closet if item["category"] == "shoes"]
+
+    if not (tops and bottoms and shoes):
+        raise HTTPException(
+            status_code=400,
+            detail="Closet must contain at least one 'top', one 'bottom', and one 'shoes' item.",
+        )
+
+    try:
+        # Embed the free-text aesthetic prompt into CLIP's 512-dim space
+        target_vec = embedder.embed_text(req.prompt)
+
+        scored_outfits = [
+            matcher.score_outfit([t, b, s], target_vec)
+            for t, b, s in product(tops, bottoms, shoes)
+        ]
+        scored_outfits.sort(key=lambda x: x["total_score"], reverse=True)
+        return scored_outfits[: req.top_k]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prompt matching error: {e}")
