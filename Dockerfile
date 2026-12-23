@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy and install Python dependencies first (caches layer unless requirements.txt changes)
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir torch torchvision --index-url https://pytorch.org && \
+    pip install --no-cache-dir torch torchvision --index-url https://download.python.org/whl/cpu && \
     pip install --no-cache-dir -r requirements.txt
 
 # Copy application code, trained model weights, and trend centroids
