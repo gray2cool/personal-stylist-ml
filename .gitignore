@@ -14,3 +14,4 @@ models/*.pt
 .DS_Store
 
 .env
+data/trends_db.json
