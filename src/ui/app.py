@@ -42,7 +42,7 @@ with st.sidebar:
                 try:
                     files = {"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)}
                     data = {"name": name, "category": category}
-                    resp = requests.post(f"{API_URL}/closet/upload", data=data, files=files, timeout=30)
+                    resp = requests.post(f"{API_URL}/closet/upload", data=data, files=files, timeout=180)
                     if resp.status_code == 200:
                         st.success(f"Added **{name}**!")
                     else:
