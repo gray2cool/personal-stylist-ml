@@ -277,7 +277,7 @@ if __name__ == "__main__":
             "Gorpcore": "gorpcore streetwear outfit",
             "Old Money": "old money aesthetic fashion",
         }
-        ingestor.ingest_from_unsplash(unsplash_queries, limit_per_aesthetic=6)
+        ingestor.ingest_from_unsplash(unsplash_queries, limit_per_aesthetic=15)
     else:
         print("No UNSPLASH_ACCESS_KEY found in .env — falling back to local text prompts.")
         ingestor.ingest_local_prompts(sample_trends)
