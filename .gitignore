@@ -12,3 +12,5 @@ models/*.pt
 # IDE & OS files
 .vscode/
 .DS_Store
+
+.env
